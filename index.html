@@ -1671,6 +1671,27 @@ function tblSaveAs(name,srcId,asg,full,asgName){tblEnsure();const cur=tblCur();
   if(!full){st.classes.forEach(c=>st.cells[c.id]={});st.extra=[];st.wslots={};st.approved=null}
   save();render();return moved}
 function saveNow(){tblEnsure();const t=tblCur();t.at=new Date().toISOString();save();toast(`حُفظ «${t.name}» ✔`)}
+// استيراد جدول من ملف JSON إلى «الجداول المحفوظة»: يُستخرج الجدول فقط (نفس شكل tblData) ويُضاف جدولًا محفوظًا جديدًا دون استبدال الجدول الحالي ودون استيراد archive/tables وغيرها من الملف
+function tblSnapshotFrom(src){const d={};for(const k of Object.keys(src||{}))if(!TBL_SKIP.includes(k))d[k]=src[k];return JSON.parse(JSON.stringify(d))}
+function importTblJSON(f){if(!f)return;f.text().then(txt=>{try{const o=JSON.parse(txt),x=o.state||o;
+  if(!x||!Array.isArray(x.classes)||!Array.isArray(x.subjects)||!x.cells)throw 0;
+  const placed=(x.classes||[]).reduce((a,c)=>a+Object.keys(x.cells?.[c.id]||{}).length,0);
+  const defName=(f.name||"جدول مستورد").replace(/\.json$/i,"").slice(0,80);
+  modal(`<h3>استيراد جدول إلى «الجداول المحفوظة»</h3><div class="confirm"><ul>
+    <li>المدرسة: ${esc(x.school||"—")}</li>
+    <li>الفصول: ${x.classes.length} — المعلمون: ${(x.teachers||[]).length} — المواد: ${x.subjects.length} — حصص موزعة: ${placed}</li>
+    ${o.savedAt?`<li>تاريخ الملف: ${new Date(o.savedAt).toLocaleString("ar-SA")}</li>`:""}</ul></div>
+    <label>اسم الجدول المحفوظ<input id="impName" value="${esc(defName)}"></label>
+    <p class="note">يُضاف كجدول محفوظ جديد ويُفتح للعمل عليه، ويبقى الجدول الحالي وبقية الجداول المحفوظة والأرشيف كما هي. لا تُستورد من الملف: الجداول المحفوظة والأرشيف ولا أي بيانات خارج الجدول نفسه (الجدول العام وجداول المعلمين والفصول).</p>
+    <div class="actions"><button class="primary" id="impGo">إضافة وفتح</button><button data-close>إلغاء</button></div>`,
+   (ev,mw)=>{if(ev.target.id!=="impGo")return;
+    if(st.tables.length>=TBL_MAX){toast(`الحد الأقصى ${TBL_MAX} جداول. احذف جدولًا من «الجداول المحفوظة»`);return}
+    let name=cleanName($("impName").value)||defName,uniq=name,i=2;
+    while(st.tables.some(z=>norm(z.name)==norm(uniq)))uniq=name+" ("+(i++)+")";
+    const t={id:uid("tb"),name:uniq,at:o.savedAt||new Date().toISOString(),data:tblSnapshotFrom(x)};
+    st.tables.push(t);document.querySelectorAll(".dlg").forEach(d=>d.remove());tblOpen(t.id);
+    toast(`أُضيف «${uniq}» إلى الجداول المحفوظة وفُتح`)});
+ }catch(_){toast("الملف غير صالح. اختر ملف JSON حُفظ من هذه المنصة")}})}
 function saveAsModal(){tblEnsure();const cur=tblCur();let src=cur.id,full=true;
   const setsOf=id=>{if(id==cur.id){asgEnsure();return{list:st.asgSets,act:st.asgId}}const d=st.tables.find(t=>t.id==id)?.data||{};return{list:Array.isArray(d.asgSets)&&d.asgSets.length?d.asgSets:[{id:"",name:"الإسناد الحالي"}],act:d.asgId||""}};
   const w=modal("",(e,w)=>{const t=e.target;
@@ -1710,6 +1731,7 @@ $("bTbls").onclick=()=>{tblEnsure();let full=false;
       if(st.tables.some(x=>norm(x.name)==norm(name))){toast("يوجد جدول بهذا الاسم");return}
       if(st.tables.length>=TBL_MAX){toast(`الحد الأقصى ${TBL_MAX} جداول. احذف جدولًا لا تحتاجه`);return}
       tblCreate(name,full);w.remove();toast(`أُنشئ «${name}» وهو الجدول المفتوح الآن`);return}
+    if(t.id==="tbImport"){const lf=document.createElement("input");lf.type="file";lf.accept=".json,application/json";lf.hidden=true;lf.onchange=()=>importTblJSON(lf.files[0]);lf.click();return}
     if(t.dataset.open!=null){tblOpen(id);w.remove();toast(`فُتح «${tb.name}». التعديلات الآن تخص هذا الجدول فقط`);return}
     if(t.dataset.del!=null){arm(t,"تأكيد الحذف؟",()=>{st.tables=st.tables.filter(x=>x!==tb);save();draw();toast(`حُذف «${tb.name}»`)});return}});
   const box=w.querySelector(".box");
@@ -1724,6 +1746,9 @@ $("bTbls").onclick=()=>{tblEnsure();let full=false;
       <p class="note">يُنشأ من الجدول المفتوح الآن بنفس المعلمين والإسنادات والإعدادات، ثم يصبح مستقلًا عنه.</p>
       <div class="seg tpk"><button data-full="0" class="${full?"":"on"}">بدون توزيع الحصص</button><button data-full="1" class="${full?"on":""}">مع توزيع الحصص الحالي</button></div>
       <div class="arrow"><input id="tbName" placeholder="اسم الجدول، مثال: الفصل الدراسي الثاني"><button class="primary" id="tbNew">إنشاء وفتح</button></div>
+      <p class="sub">استيراد جدول من ملف JSON</p>
+      <p class="note">يُستورد الجدول فقط (الجدول العام وجداول المعلمين والفصول) ويُضاف إلى «الجداول المحفوظة»، دون استبدال الجدول الحالي ودون استيراد الأرشيف أو الجداول المحفوظة الموجودة في الملف.</p>
+      <div class="actions"><button id="tbImport">📥 استيراد جدول من ملف JSON…</button></div>
       <div class="actions"><button data-close>إغلاق</button></div>`}
   box.addEventListener("change",e=>{if(e.target.dataset.ren==null)return;const tb=st.tables.find(x=>x.id==e.target.closest("[data-tb]").dataset.tb),v=cleanName(e.target.value);
     if(v&&!st.tables.some(x=>x!==tb&&norm(x.name)==norm(v))){tb.name=v;save();showTblName();toast("أُعيدت تسمية الجدول")}else{e.target.value=tb.name;if(v)toast("يوجد جدول بهذا الاسم")}});
@@ -3753,7 +3778,7 @@ $("bAdmin").onclick=()=>{const w=modal(`<h3>بيانات الهيئة الإدا
     for(const[k,m,,ni]of ADMIN_ROLES){st[k]=cleanName($("ad_"+k).value);st[m]=cleanPhone($("ad_"+m).value);st[ni]=cleanNid($("ad_"+ni).value)}
     save();render();w.remove();toast("حُفظت بيانات الهيئة الإدارية ✔")})};
 /* ===== تنبيه بوجود نسخة أحدث على الموقع ===== */
-const APP_VER="2026-12-26f";
+const APP_VER="2026-12-26g";
 async function checkUpdate(){if(location.protocol!="https:"&&location.hostname!="localhost")return;try{const r=await fetch("index.html?u="+Date.now(),{cache:"no-store"});if(!r.ok)return;const m=(await r.text()).match(/const APP_VER="([^"]+)"/);
   if(m&&m[1]!==APP_VER&&!document.querySelector(".updbar")){const d=document.createElement("div");d.className="updbar";d.innerHTML=`<span>🔄 تتوفر نسخة أحدث من التطبيق</span><button>تحديث الآن</button>`;d.querySelector("button").onclick=()=>location.reload();document.body.appendChild(d)}}catch(_){}}
 setTimeout(checkUpdate,4000);setInterval(checkUpdate,30*60*1000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkUpdate()});
